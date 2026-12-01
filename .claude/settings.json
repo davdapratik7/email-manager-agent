@@ -8,7 +8,9 @@
       "mcp__Gmail__list_drafts",
       "mcp__Gmail__get_draft",
       "mcp__Gmail__label_thread",
-      "mcp__Gmail__unlabel_thread"
+      "mcp__Gmail__unlabel_thread",
+      "mcp__Gmail__create_label",
+      "mcp__Gmail__create_draft"
     ],
     "deny": [
       "mcp__Gmail__send_message",
