@@ -1,0 +1,86 @@
+name: Gmail filters script deploy (repo -> script)
+
+# Adapted from kharch-tracker's "Apps Script deploy" workflow.
+# A push to main that changes apps-script/gmail-filters/ pushes the code to the Apps Script project.
+# Only pushes code: it never runs listFilters/createFilters, so Gmail is not touched.
+on:
+  push:
+    branches: [main]
+    paths: ["apps-script/gmail-filters/**"]
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Overwrite even if the script editor has changes that are not in the repo"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gmail-filters-sync          # shared with the pull workflow so they never run together
+  cancel-in-progress: false
+
+env:
+  DIR: apps-script/gmail-filters
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+
+      - run: npm install -g @google/clasp@3.4.1
+
+      - name: Script id from .clasp.json
+        run: |
+          id=$(jq -r .scriptId "$DIR/.clasp.json")
+          if [ -z "$id" ] || [ "$id" = "REPLACE_WITH_SCRIPT_ID" ]; then
+            echo "::error::Set scriptId in $DIR/.clasp.json"; exit 1
+          fi
+          echo "SCRIPT_ID=$id" >> "$GITHUB_ENV"
+
+      - name: clasp login (from secret)
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        run: |
+          if [ -z "$CLASPRC_JSON" ]; then echo "::error::CLASPRC_JSON secret is not set"; exit 1; fi
+          umask 077
+          printf '%s' "$CLASPRC_JSON" > ~/.clasprc.json
+
+      - name: Safety check - editor changes that are not in the repo?
+        id: check
+        env:
+          BEFORE: ${{ github.event.before }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          live=$(mktemp -d); (cd "$live" && clasp clone "$SCRIPT_ID" >/dev/null)
+          same_as() {   # $1 = git ref; is the live code the same as $DIR at that ref?
+            for f in "$live"/*; do
+              n=$(basename "$f"); [ "$n" = ".clasp.json" ] && continue
+              git show "$1:$DIR/$n" 2>/dev/null | tr -d '\r' | cmp -s - <(tr -d '\r' < "$f") || return 1
+            done
+          }
+          if same_as HEAD; then echo "Live code already matches this commit - nothing to push."; echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          [ "$FORCE" = "true" ] && exit 0
+          BASE="${BEFORE:-}"
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then BASE="HEAD~1"; fi
+          if ! same_as "$BASE"; then
+            echo "::error::The Apps Script editor has changes that are not in the repo ($BASE). Run the 'Gmail filters script pull' workflow first, or rerun this with force=true."
+            exit 1
+          fi
+
+      - name: Code push
+        if: steps.check.outputs.skip != 'true'
+        working-directory: ${{ env.DIR }}
+        run: clasp push --force
+
+      - if: always()
+        run: rm -f ~/.clasprc.json

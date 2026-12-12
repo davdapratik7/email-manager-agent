@@ -1,0 +1,77 @@
+name: Gmail filters script pull (script -> repo)
+
+# Adapted from kharch-tracker's "Apps Script pull" workflow.
+# Commits changes made directly in the Apps Script editor to the repo.
+# (A commit made with GITHUB_TOKEN does not trigger the deploy workflow, so there is no loop.)
+on:
+  schedule:
+    - cron: "45 */6 * * *"        # every 6 hours
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: gmail-filters-sync
+  cancel-in-progress: false
+
+env:
+  DIR: apps-script/gmail-filters
+
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+
+      - run: npm install -g @google/clasp@3.4.1
+
+      - name: Script id from .clasp.json
+        run: |
+          id=$(jq -r .scriptId "$DIR/.clasp.json")
+          if [ -z "$id" ] || [ "$id" = "REPLACE_WITH_SCRIPT_ID" ]; then
+            echo "scriptId not set yet in $DIR/.clasp.json - nothing to pull."; exit 0
+          fi
+          echo "SCRIPT_ID=$id" >> "$GITHUB_ENV"
+
+      - name: clasp login (from secret)
+        if: env.SCRIPT_ID != ''
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        run: |
+          if [ -z "$CLASPRC_JSON" ]; then echo "::error::CLASPRC_JSON secret is not set"; exit 1; fi
+          umask 077
+          printf '%s' "$CLASPRC_JSON" > ~/.clasprc.json
+
+      - name: Fetch the editor's code
+        if: env.SCRIPT_ID != ''
+        run: |
+          live=$(mktemp -d); (cd "$live" && clasp clone "$SCRIPT_ID" >/dev/null)
+          # Drop old script files (so a file deleted in the editor goes from the repo too); keep .clasp.json
+          find "$DIR" -maxdepth 1 -type f \( -name '*.js' -o -name '*.gs' -o -name '*.html' -o -name 'appsscript.json' \) -delete
+          for f in "$live"/*; do
+            n=$(basename "$f"); [ "$n" = ".clasp.json" ] && continue
+            cp "$f" "$DIR/$n"
+          done
+
+      - name: Commit if changed
+        if: env.SCRIPT_ID != ''
+        run: |
+          if git diff --quiet && [ -z "$(git ls-files --others --exclude-standard "$DIR")" ]; then
+            echo "Editor and repo are the same."; exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A "$DIR"
+          git commit -m "Sync from Apps Script editor (gmail-filters)"
+          git push
+
+      - if: always()
+        run: rm -f ~/.clasprc.json
