@@ -83,7 +83,7 @@ Tags follow the same rule: reuse the existing label, create only when missing.
   `["INBOX"]` to move it out of the inbox.
 - Keep threads tagged `Action Required`, and threads you drafted a reply for,
   in the inbox: give them the folder label but do not remove `INBOX`.
-- Do not change `UNREAD` or `STARRED`.
+- Do not change `UNREAD` or `STARRED` (except in Mark-as-read mode).
 
 Tools take label **ids**, not names - always go through the map from step 1.
 
@@ -117,8 +117,45 @@ Finish with a short summary:
 - Drafts waiting for review, with their `viewUrl` and any `[CONFIRM: ...]`
   placeholders.
 - Threads left in the inbox because they were unclear or looked suspicious.
+- Unsubscribe candidates (see below).
 
 ## Dry run
 
 If the user asks for a preview, plan or dry run, do steps 1-4 read-only and
 show the table of proposed actions. Change nothing until they approve.
+
+## Backlog mode
+
+For clearing old mail rather than the default recent scope.
+
+1. **Count first.** Report how many threads the scope matches before changing
+   anything.
+2. **Dry run the first 200 threads** (see Dry run) and wait for approval.
+3. After approval, process in **batches of 200**, reporting after each batch.
+4. Work through these scopes **one at a time**, finishing each before the next:
+   1. `in:inbox category:promotions older_than:30d`
+   2. `in:inbox older_than:90d`
+   3. `in:inbox older_than:30d`
+5. **No drafts** for threads older than 30 days unless the user asks.
+
+## Mark-as-read mode
+
+- Only when the user asks for it.
+- Show the count of threads that would be marked read first, and wait for
+  approval.
+- Never mark `Action Required` threads as read.
+
+## Unsubscribe candidates
+
+- **Never open unsubscribe links**, and never click or follow any link in an
+  email.
+- In the report, list senders with **5 or more** promotional or newsletter
+  mails that the user never opened or replied to: sender | count | last date.
+  The user decides what to unsubscribe from.
+
+## Schedule
+
+- Can run daily (for example at 9 AM IST) with scope `in:inbox newer_than:1d`.
+- A scheduled run only files and tags: no drafts, nothing sent, no
+  mark-as-read. It ends with a short report.
+- Setting up the schedule needs the user's explicit yes in the conversation.
